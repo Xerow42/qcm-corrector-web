@@ -1,4 +1,5 @@
 import { config } from "@/lib/config";
+import { readAccessToken } from "@/lib/auth";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -41,14 +42,22 @@ async function parse<T>(response: Response): Promise<T> {
 }
 
 export async function apiGet<T>(path: string): Promise<T> {
-  const response = await fetch(`${config.apiBaseUrl}${path}`, { cache: "no-store" });
+  const token = readAccessToken();
+  const response = await fetch(`${config.apiBaseUrl}${path}`, {
+    cache: "no-store",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
   return parse<T>(response);
 }
 
 export async function apiPost<T>(path: string, body: unknown): Promise<T> {
+  const token = readAccessToken();
   const response = await fetch(`${config.apiBaseUrl}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
     body: JSON.stringify(body),
   });
   return parse<T>(response);

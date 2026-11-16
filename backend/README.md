@@ -8,7 +8,7 @@ FastAPI backend for QCM Corrector: accounts, classes and students, QCM creation 
 
 This delivery is **not complete and has not been run end to end** in the environment used to prepare this repository (no network access there to install dependencies or run PostgreSQL). Specifically:
 
-- **Two required modules are missing.** `api/routes.py` and `classification/pixel_threshold.py` import `preprocessing.opencv_pipeline` and `segmentation.grid_extractor` — neither exists anywhere in what was provided. The backend **cannot start** without them. If you have them locally, add `backend/preprocessing/` and `backend/segmentation/` with the missing files.
+- **Legacy scanner modules are missing.** `preprocessing.opencv_pipeline`, `segmentation.grid_extractor` and the local CNN classifier are not included. The API can import without these modules; legacy local-scan routes return HTTP 503, while the separate AI-service integration remains available if configured.
 - **A model file is missing.** `api/routes.py` expects a local model at `models/model.h5` for the `classification/cnn_classifier.py` path; it was not included. Note the backend separately calls the external AI service via `IA_API_BASE_URL`/`IA_ANALYZE_PATH` (see `.env.example`) — judging from the code, that external call looks like the primary grading path, with the local model as an alternative/fallback that isn't currently usable.
 - **A PDF template may be missing.** Code paths reference `data/templates/`, which was not included; this may affect some PDF-generation routes.
 - **Syntax-checked, not run.** Every `.py` file here compiles (`python -m py_compile`), and `configs/template_60q.json` / `data/answer_key.json` are valid JSON — that is the extent of what could be verified without installing `requirements.txt` (no network access in the preparation environment).
@@ -16,9 +16,9 @@ This delivery is **not complete and has not been run end to end** in the environ
 ## Security — read this before deploying or publishing further
 
 - **No real credentials are in this repository.** `.env.example` has placeholder values only; the original `.env` this was prepared from contained a real database password and a real SMTP password for an institutional mailbox — **neither was copied here**. If those credentials are still in use anywhere, rotate them (change the PostgreSQL password; generate a new SMTP password or app password for the mailbox) before treating them as safe, since they existed in a file that left your machine.
-- **Passwords are not hashed.** `login_user()` in `api/routes.py` compares the submitted password directly against the stored `password_hash` column (`row["password_hash"] != password`) — despite the column's name, nothing is actually hashed. Anyone with read access to the `utilisateur` table can read every password in plain text. This needs a real hashing scheme (e.g. `passlib` with bcrypt or argon2) and a migration of existing rows before this is used with real accounts.
+- **Passwords use PBKDF2-HMAC-SHA256.** Existing plaintext-password accounts must have their passwords reset and hashes migrated before they can log in. No insecure plaintext fallback is provided.
 - **Professor account passwords are configurable.** Set `DEFAULT_PROFESSOR_PASSWORD` in the local `.env` when a fallback password is required. Never commit the real value.
-- **CORS is wide open** (`allow_origins=["*"]` in `main.py`). `allow_credentials` is `False`, which limits the risk, but tighten this to your actual frontend origin(s) before any public deployment.
+- **CORS uses `CORS_ORIGINS`.** Configure only your trusted frontend origins. Never use a wildcard origin on a production deployment.
 - A real, filled-in sample answer sheet and a CSV of real students' names and e-mail addresses existed alongside this backend in the original delivery. **Neither was included here** — do not add scanned sheets or student records with real names to this repository.
 
 ## What it does

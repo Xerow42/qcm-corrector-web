@@ -32,7 +32,7 @@ def get_database_url() -> str:
     if not database_url:
         raise RuntimeError(
             "DATABASE_URL introuvable. Creez backend/.env avec "
-            "DATABASE_URL=postgresql://postgres:motdepasse@localhost:5432/qcm_corrector"
+            "DATABASE_URL=postgresql://postgres@localhost:5432/qcm_corrector"
         )
     return database_url
 

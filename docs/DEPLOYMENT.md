@@ -1,7 +1,6 @@
 # Deployment
 
-The web application is a **Next.js server application**. It needs the QCM Corrector backend API (FastAPI) to be reachable:
-without it the pages load but show an API error banner and empty tables.
+The web application is a **Next.js server application**. The authenticated features require the QCM Corrector backend API (FastAPI), PostgreSQL and valid credentials. Without it, use the fictional-data mock API described in the root README.
 
 > GitHub Pages cannot host this app (it needs a Node.js server). Use Vercel, or any host that runs Node.js.
 
@@ -47,8 +46,8 @@ from fastapi.middleware.cors import CORSMiddleware
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["https://<your-project>.vercel.app", "http://localhost:3000"],
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type"],
+    allow_methods=["*"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 ```
 

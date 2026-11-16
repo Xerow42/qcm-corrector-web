@@ -17,12 +17,25 @@ import unicodedata
 from urllib.parse import quote
 from fastapi import APIRouter, File, Query, UploadFile, HTTPException, Body, Response, Form, Header
 from fastapi.responses import FileResponse
-import cv2
+try:
+    import cv2
+except ImportError:
+    cv2 = None
 from db import connect, load_local_env, ping_database
-from preprocessing.opencv_pipeline import preprocess_sheet
-from segmentation.grid_extractor import extract_rois, compute_boxes
-from classification.pixel_threshold import black_ratio
-from classification.cnn_classifier import classify_cnn
+try:
+    from preprocessing.opencv_pipeline import preprocess_sheet
+    from segmentation.grid_extractor import extract_rois, compute_boxes
+    from classification.pixel_threshold import black_ratio
+    from classification.cnn_classifier import classify_cnn
+except ImportError:
+    def _legacy_scan_unavailable(*args, **kwargs):
+        raise HTTPException(status_code=503, detail="Legacy scanner unavailable; configure the standalone AI service")
+
+    preprocess_sheet = _legacy_scan_unavailable
+    extract_rois = _legacy_scan_unavailable
+    compute_boxes = _legacy_scan_unavailable
+    black_ratio = _legacy_scan_unavailable
+    classify_cnn = _legacy_scan_unavailable
 from scoring import score_answers
 from security import current_identity, hash_password, verify_password, issue_token
 from pdf_generator import generate_questionnaire_pdf, generate_statements_pdf
@@ -48,7 +61,7 @@ SMTP_HOST = os.environ.get("SMTP_HOST", "").strip()
 SMTP_PORT = int(os.environ.get("SMTP_PORT", "587") or "587")
 SMTP_USER = os.environ.get("SMTP_USER", "").strip()
 SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
-SMTP_FROM = os.environ.get("SMTP_FROM", SMTP_USER or "no-reply@junia.ma").strip()
+SMTP_FROM = os.environ.get("SMTP_FROM", SMTP_USER or "no-reply@example.com").strip()
 SMTP_USE_TLS = os.environ.get("SMTP_USE_TLS", "true").strip().lower() not in {"0", "false", "no"}
 LOGO_PATH = BASE_DIR.parent / "web" / "public" / "logo-junia.png"
 
@@ -112,7 +125,7 @@ def _smtp_settings() -> dict:
         "port": int(os.environ.get("SMTP_PORT", "587") or "587"),
         "user": user,
         "password": os.environ.get("SMTP_PASSWORD", ""),
-        "from": os.environ.get("SMTP_FROM", user or "no-reply@junia.ma").strip(),
+        "from": os.environ.get("SMTP_FROM", user or "no-reply@example.com").strip(),
         "use_tls": os.environ.get("SMTP_USE_TLS", "true").strip().lower() not in {"0", "false", "no"},
     }
 
@@ -826,7 +839,7 @@ def _sync_web_qcm(payload: dict, viewer: dict) -> dict:
     }
 
 
-def _save_web_qcm_draft(payload: dict) -> dict:
+def _save_web_qcm_draft(payload: dict, viewer: dict) -> dict:
     record = payload.get("qcm") if isinstance(payload.get("qcm"), dict) else payload
     if not isinstance(record, dict):
         raise HTTPException(status_code=400, detail="Payload brouillon invalide.")
@@ -841,13 +854,15 @@ def _save_web_qcm_draft(payload: dict) -> dict:
 
     with connect() as conn:
         with conn.cursor() as cur:
-            teacher_id = _resolve_teacher_id(cur, context_payload)
+            teacher_id = int(viewer["id"]) if viewer["role"] == "enseignant" else _resolve_teacher_id(cur, context_payload)
             qcm_id = None
             qcm_code = str(record.get("code") or "").strip()
             if qcm_code:
-                cur.execute("SELECT id_qcm FROM qcm WHERE code = %s", (qcm_code,))
+                cur.execute("SELECT id_qcm, id_createur FROM qcm WHERE code = %s FOR UPDATE", (qcm_code,))
                 row = cur.fetchone()
                 if row:
+                    if viewer["role"] == "enseignant" and int(row["id_createur"]) != teacher_id:
+                        raise HTTPException(status_code=403, detail="You are not authorized to modify this QCM draft")
                     qcm_id = int(row["id_qcm"])
 
             if qcm_id:
@@ -856,6 +871,11 @@ def _save_web_qcm_draft(payload: dict) -> dict:
             else:
                 existing = None
             if existing:
+                if viewer["role"] == "enseignant":
+                    cur.execute("SELECT id_createur FROM brouillon_autosave WHERE id_brouillon = %s FOR UPDATE", (existing["id_brouillon"],))
+                    owner = cur.fetchone()
+                    if owner is None or int(owner["id_createur"]) != teacher_id:
+                        raise HTTPException(status_code=403, detail="You are not authorized to modify this draft")
                 cur.execute(
                     """
                     UPDATE brouillon_autosave
@@ -1400,7 +1420,9 @@ def _extract_answers_from_detection_payload(payload: dict) -> dict:
 
 
 def _require_ai_results_key(x_api_key: str | None) -> None:
-    if AI_RESULTS_API_KEY and x_api_key != AI_RESULTS_API_KEY:
+    if not AI_RESULTS_API_KEY:
+        raise HTTPException(status_code=503, detail="AI results callback is not configured")
+    if not x_api_key or not __import__("hmac").compare_digest(x_api_key, AI_RESULTS_API_KEY):
         raise HTTPException(status_code=401, detail="Cle API IA invalide ou manquante.")
 
 
@@ -3261,13 +3283,18 @@ def sync_qcm_from_web(payload: dict = Body(...)) -> dict:
             detail="Access denied",
         )
 
-    return _sync_web_qcm(payload)
+    return _sync_web_qcm(payload, viewer)
 
 
 
 @router.post("/api/qcms/draft")
 def save_qcm_draft_from_web(payload: dict = Body(...)) -> dict:
-    return _save_web_qcm_draft(payload)
+    viewer = _resolve_viewer()
+    if viewer is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    if viewer["role"] not in {"admin", "enseignant"}:
+        raise HTTPException(status_code=403, detail="Access denied")
+    return _save_web_qcm_draft(payload, viewer)
 
 
 def _process_detected_result(session_id: str, payload: dict) -> dict:

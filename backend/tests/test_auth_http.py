@@ -34,6 +34,14 @@ class AuthenticationHTTPTests(unittest.TestCase):
         def login():
             return {"ok": True}
 
+        @router.put("/answer-key")
+        def update_answer_key():
+            return {"ok": True}
+
+        @router.post("/api/qcms/draft")
+        def save_draft():
+            return {"ok": True}
+
         fake_routes.router = router
 
         cls.secret_patch = patch.dict(os.environ, {
@@ -69,6 +77,11 @@ class AuthenticationHTTPTests(unittest.TestCase):
             headers={"Authorization": "Bearer invalid-token"},
         )
         self.assertEqual(response.status_code, 401)
+
+    def test_sensitive_write_routes_require_authentication(self):
+        for method, path in (("PUT", "/answer-key"), ("POST", "/api/qcms/draft")):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.request(method, path).status_code, 401)
 
     def test_authenticated_requests_allowed(self):
         token = issue_token(42, "enseignant")

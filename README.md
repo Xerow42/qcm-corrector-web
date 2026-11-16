@@ -7,16 +7,14 @@
 
 Web application of **QCM Corrector**, a platform that lets teachers create multiple-choice exams (QCM), publish correction sessions, and review the results produced by an AI-based grading pipeline (computer vision + machine learning + OCR on scanned answer sheets).
 
-This repository contains **the web front-end** and the **AI grading service** (see below for who built which part). The web app talks to a FastAPI backend over HTTP/JSON and never accesses the database directly; the AI service is called by that backend, not by the web app.
+This repository contains **the Next.js frontend, a FastAPI backend and the standalone AI grading service**. The web app talks to FastAPI over HTTP/JSON; the AI service is called by the backend, not the browser.
+
+**Current status:** The Next.js frontend builds successfully and includes a mock API for demonstrations. Backend authentication and ownership checks have automated tests, but the full PostgreSQL + OCR workflow has **not** been verified end-to-end. The legacy local scanner depends on components not included here; those endpoints return an unavailable-service response when those components are missing. Do not deploy the backend with real student data without further authorization, schema and integration verification.
 
 > Built as part of a 4-student end-of-year project at Junia ISEN (2025–2026).
 
-<!--
-Add screenshots here once you have them, e.g.:
-![Dashboard](docs/screenshots/dashboard.png)
-![MCQ editor](docs/screenshots/qcm-editor.png)
+![QCM editor](docs/screenshots/qcm-editor.png)
 ![Session results](docs/screenshots/session-results.png)
--->
 
 ## Where this repo fits
 
@@ -29,9 +27,7 @@ flowchart LR
     API --> Mail["SMTP<br/>(result e-mails)"]
 ```
 
-The backend and the iOS app are **not** part of this repository. The web app and the AI service are both here, but
-they are independent: the web app does not call the AI service directly (the backend sits between them), so adding
-the AI service to this repository does not change what the deployed web app does.
+The backend is in [`backend/`](backend), the AI service is in [`ai-service/`](ai-service), and the iOS client remains outside this repository. A standalone public frontend deployment does not automatically deploy its APIs or PostgreSQL database.
 
 ## Team and contributions
 
@@ -42,21 +38,17 @@ QCM Corrector is a team project. Each part was built by different members:
 | **Web application** (Next.js / React / TypeScript) | **Khalil Lamrabet** | Yes — [`src/`](src) |
 | **Database design and implementation** (PostgreSQL) | **Khalil Lamrabet** (most of the work) | Documented in [`docs/DATABASE.md`](docs/DATABASE.md) |
 | **AI grading service** (OpenCV, TensorFlow/Keras, EasyOCR) | Other members of the team, built the service and trained the classification models; **Khalil Lamrabet** participated in training the models on the answer-sheet dataset | Yes — [`ai-service/`](ai-service) |
-| FastAPI backend (API, scoring, PDF and e-mail services) | Other members of the team | No |
+| FastAPI backend (API, scoring, PDF and e-mail services) | Other members of the team; security hardening in this snapshot | Yes — [`backend/`](backend) |
 | iOS scanning application (Swift) | Other members of the team | No |
 
-<!-- Add links to your teammates' repositories or profiles here if they are public. -->
-
-The backend and the iOS app (marked "No" above) were developed by other members of the team and are not included here: to run the whole platform end to end, the web app still needs their backend.
+The iOS app is not included. The backend and OCR components require independent configuration and validation.
 
 ## Status of this repository
 
-This is a **simplified snapshot of the web front-end**, plus the AI grading service. The web app contains: the dashboard, the MCQ list, the MCQ editor
+This is an **educational project snapshot**, including backend source and the AI grading service. The web app contains: the dashboard, the MCQ list, the MCQ editor
 (draft, autosave, publication), the sessions and results pages, and a read-only classes and students view.
 
-Some screens described in the project report are **not part of this snapshot**: real authentication with backend-checked roles,
-professor management, creation and import (CSV/Excel) of classes and students, the PDF generation screens
-(subject and correction grid) and the "send results by e-mail" action.
+The frontend login now calls the backend authentication endpoint and sends its bearer token on client-side API requests. Advanced administration, grading, upload and PDF flows are not yet verified end-to-end; some views are simplified relative to the project report.
 
 The AI service (see below) has not been run end to end in the environment used to prepare this repository (no network
 access to install TensorFlow/EasyOCR there); its Python source was verified to compile and its two model files were
@@ -69,8 +61,7 @@ the detected student name, student number and answers for up to 60 questions, us
 two TensorFlow/Keras models for checkbox classification, and EasyOCR for the name field. It was built primarily by
 other members of the team; I participated in training the classification models on the answer-sheet dataset.
 
-It is **not called by the web app in this repository** — in the full platform it sits behind the FastAPI backend,
-which is not included here. See [`ai-service/README.md`](ai-service/README.md) for how it works, how to run it, and
+It is **not called directly by the web app** — the FastAPI backend communicates with it. See [`ai-service/README.md`](ai-service/README.md) for how it works, how to run it, and
 why it is not a fit for Vercel's serverless functions (it needs OS-level libraries and keeps two models loaded in
 memory, which means it needs a small VM or a host like Render, Railway, Fly.io or a Hugging Face Space instead).
 
@@ -186,7 +177,7 @@ app/ (routes)  →  features/ + components/  →  hooks/ + lib/  →  types/
 │   │   ├── layout.tsx             # HTML shell + top bar
 │   │   ├── page.tsx               # Dashboard
 │   │   ├── globals.css
-│   │   ├── login/                 # Login screens (UI only)
+│   │   ├── login/                 # Backend-authenticated login screens
 │   │   ├── qcms/                  # MCQ list, editor (new), subject page
 │   │   ├── sessions/              # Sessions list and results
 │   │   └── admin/classes/         # Classes and students
@@ -198,11 +189,13 @@ app/ (routes)  →  features/ + components/  →  hooks/ + lib/  →  types/
 │   ├── lib/
 │   │   ├── api/                   # HTTP client + endpoints (sessions, classes, qcms)
 │   │   ├── config.ts              # Environment configuration
+│   │   ├── auth.ts                # Browser session token utilities
 │   │   └── format.ts              # Formatting helpers
 │   ├── config/site.ts             # Branding and navigation
 │   └── types/                     # Shared types (qcm, session, school)
 ├── docs/                          # DATABASE.md (MCD/MLD), DEPLOYMENT.md
-├── database/                      # PostgreSQL scripts (add yours here)
+├── database/                      # Database design notes (DDL is not included)
+├── backend/                       # FastAPI service and security tests
 ├── public/                        # Static assets
 ├── scripts/                       # check-secrets.mjs, mock-api.mjs (demo API)
 ├── .env.example
@@ -222,15 +215,15 @@ app/ (routes)  →  features/ + components/  →  hooks/ + lib/  →  types/
 - **Server error details are not displayed.** The API client shows a short message (FastAPI's `detail` field or a status code) instead of the raw response body.
 - **Hardened defaults.** The app sets `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and `Permissions-Policy` headers, removes `X-Powered-By`, and asks search engines not to index it.
 - **Drafts stay in the browser.** The in-progress MCQ, including correct answers, is stored unencrypted in the teacher's `localStorage`. Use *Cancel* to clear it on shared computers.
-- **Authentication is not part of this repo.** The login screens are static, and the teacher identity sent when saving an MCQ comes from configuration. The backend must authenticate users and derive the teacher from the session, not trust the client.
+- **Authentication is implemented in the backend and frontend login.** Client API requests attach the signed token; the backend derives teacher identity from the verified session. The browser stores the token in `sessionStorage`, which is not an ideal production session model.
 
 If a secret is ever committed by mistake, revoke and rotate it immediately: deleting it in a later commit does not remove it from the Git history.
 
 ## Known limitations
 
-- The login screens are **UI only**: no credentials are checked in this repository, and the "Enter" buttons are plain links.
+- A fully provisioned PostgreSQL database, secure accounts and the AI grading service are required for real login and correction workflows. The public mock API is for fictional demonstration data only.
 - The *Subject PDF* page is a placeholder; printing relies on the browser (`Ctrl+P`).
 - The interface is in French, without accented characters.
-- There are no automated tests yet for the web app.
+- Frontend linting, TypeScript checks and production build pass; browser end-to-end tests are not yet included. Backend unit tests cover authentication and selected authorization paths.
 - The AI service (`ai-service/`) has not been run end to end in the environment used to prepare this repository; see [`ai-service/README.md`](ai-service/README.md) for exactly what was and was not verified.
-- The web app does not call the AI service: there is no code path between them in this repository, and the FastAPI backend that would normally sit between them is not included.
+- The web app does not call the AI service directly: the backend sits between them. Legacy local-scan dependencies are not included; some grading endpoints remain incomplete.

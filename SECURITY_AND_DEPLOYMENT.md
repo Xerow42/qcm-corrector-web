@@ -1,6 +1,6 @@
 # Security and deployment
 
-Administrative endpoints require bearer sessions and role-based authorization. Password verification uses PBKDF2-HMAC-SHA256. **Access controls remain incomplete for QCM, session, grading and upload routes. Do not publicly deploy with real teacher/student data until these routes have authorization and integration tests.**
+Protected endpoints require signed bearer sessions. Password verification uses PBKDF2-HMAC-SHA256. The AI-correction callbacks require a configured API key. **Access controls, request limits and end-to-end integration remain incomplete for grading and upload routes. Do not publicly deploy with real teacher/student data until these flows have been reviewed and tested.**
 
 ## Run locally
 1. Set backend/.env with `DATABASE_URL`, a randomly generated `AUTH_SECRET`
@@ -25,10 +25,8 @@ Use the generated hash to update `utilisateur.password_hash` for each
 existing account through your authorized database administration interface.
 
 ## Known limitations
-- All `/api/admin/*` routes now require a signed token, and viewer identity is
-  derived from that token rather than query parameters.
-- Additional `/api/qcms/*`, `/api/sessions/*`, and PDF/scan routes are **not**
-  fully access-controlled. These must be reviewed before exposing the API.
+- Protected API routes require a signed token; only login, basic health/documentation routes and API-key-protected AI callbacks are unauthenticated by bearer token.
+- QCM creation, publication and draft changes use the authenticated teacher identity. Further ownership checks are still needed on grading, PDF and scan routes before exposure to real student data.
 - The browser keeps a token in sessionStorage. An HttpOnly secure-cookie design
   with CSRF protection is preferable for a production application.
 - Login has no brute-force rate limiter; use infrastructure controls until

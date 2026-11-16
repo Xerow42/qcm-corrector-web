@@ -4,16 +4,15 @@
 
 Application web de **QCM Corrector**, une plateforme qui permet aux enseignants de créer des QCM (questionnaires à choix multiples), de publier des sessions de correction et de consulter les résultats produits par un pipeline de correction basé sur l'IA (vision par ordinateur + apprentissage automatique + OCR sur des feuilles de réponses numérisées).
 
-Ce dépôt contient **l'interface web** et le **service IA de correction** (voir plus bas qui a fait quoi). L'application web communique avec un backend FastAPI en HTTP/JSON et n'accède jamais directement à la base de données ; le service IA est appelé par ce backend, pas par l'application web.
+Ce dépôt contient **l'interface Next.js, le backend FastAPI et le service IA de correction**. L'application web communique avec FastAPI en HTTP/JSON et n'accède jamais directement à PostgreSQL ; le service IA est appelé par le backend.
+
+**État actuel :** le frontend compile et dispose d'une API fictive pour la démonstration. Les protections d'authentification et certaines règles de propriété sont testées, mais le système PostgreSQL + OCR n'a pas été validé de bout en bout. Des modules du scanner historique sont absents : les routes correspondantes signalent une indisponibilité. Ne pas utiliser le backend avec de vraies données d'étudiants avant validation de la sécurité et des intégrations.
 
 > Réalisé dans le cadre d'un projet de fin d'année à 4 étudiants à Junia ISEN (2025–2026).
 
-<!--
-Ajouter ici des captures d'écran une fois disponibles, par exemple :
 ![Tableau de bord](docs/screenshots/dashboard.png)
 ![Éditeur de QCM](docs/screenshots/qcm-editor.png)
 ![Résultats d'une session](docs/screenshots/session-results.png)
--->
 
 ## Place de ce dépôt dans le projet
 
@@ -26,9 +25,7 @@ flowchart LR
     API --> Mail["SMTP<br/>(e-mails de résultats)"]
 ```
 
-Le backend et l'application iOS **ne font pas partie** de ce dépôt. L'application web et le service IA y sont tous
-les deux, mais restent indépendants : l'application web n'appelle pas directement le service IA (le backend se
-trouve entre les deux), donc l'ajout du service IA à ce dépôt ne change rien au comportement de l'application web déployée.
+Le backend se trouve dans [`backend/`](backend), le service IA dans [`ai-service/`](ai-service), et le client iOS n'est pas inclus. Déployer le frontend ne déploie pas automatiquement ces services ni la base PostgreSQL.
 
 ## Équipe et contributions
 
@@ -39,18 +36,16 @@ QCM Corrector est un projet d'équipe. Chaque partie a été réalisée par des 
 | **Application web** (Next.js / React / TypeScript) | **Khalil Lamrabet** | Oui — [`src/`](src) |
 | **Conception et implémentation de la base de données** (PostgreSQL) | **Khalil Lamrabet** (l'essentiel du travail) | Documentée dans [`docs/DATABASE.md`](docs/DATABASE.md) (en anglais) |
 | **Service IA de correction** (OpenCV, TensorFlow/Keras, EasyOCR) | Autres membres de l'équipe, qui ont construit le service et entraîné les modèles de classification ; **Khalil Lamrabet** a participé à l'entraînement des modèles sur le jeu de données | Oui — [`ai-service/`](ai-service) |
-| Backend FastAPI (API, calcul des scores, services PDF et e-mail) | Autres membres de l'équipe | Non |
+| Backend FastAPI (API, calcul des scores, services PDF et e-mail) | Autres membres de l'équipe ; renforcement de la sécurité dans cette version | Oui — [`backend/`](backend) |
 | Application iOS de scan (Swift) | Autres membres de l'équipe | Non |
 
-<!-- Ajouter ici les liens vers les dépôts ou profils de vos coéquipiers s'ils sont publics. -->
-
-Le backend et l'application iOS (marqués « Non » ci-dessus) ont été développés par d'autres membres de l'équipe et ne sont pas inclus ici : pour faire fonctionner toute la plateforme, l'application web a toujours besoin de leur backend.
+L'application iOS reste externe. Le backend et les composants OCR exigent une configuration et des tests complémentaires.
 
 ## État de ce dépôt
 
-Il s'agit d'un **instantané simplifié de l'interface web**, plus le service IA de correction. L'application web contient : le tableau de bord, la liste des QCM, l'éditeur de QCM (brouillon, sauvegarde automatique, publication), les pages de sessions et de résultats, et une vue en lecture seule des classes et des étudiants.
+Il s'agit d'une **version pédagogique du projet**, comprenant le backend et le service IA. L'application web contient : le tableau de bord, la liste des QCM, l'éditeur de QCM (brouillon, sauvegarde automatique, publication), les pages de sessions et de résultats, et une vue en lecture seule des classes et des étudiants.
 
-Certains écrans décrits dans le rapport de projet **ne font pas partie de cet instantané** : l'authentification réelle avec des rôles vérifiés par le backend, la gestion des professeurs, la création et l'import (CSV/Excel) des classes et des étudiants, les écrans de génération de PDF (sujet et grille de correction) et l'action « envoyer les résultats par e-mail ».
+Le formulaire de connexion utilise désormais l'API d'authentification ; le backend vérifie les rôles. Certaines opérations d'administration, de scan, de génération PDF et d'envoi d'e-mails ne sont toutefois pas validées de bout en bout dans cette version.
 
 Le service IA (voir plus bas) n'a pas été exécuté de bout en bout dans l'environnement utilisé pour préparer ce dépôt
 (pas d'accès réseau pour installer TensorFlow/EasyOCR) ; son code source Python a été vérifié syntaxiquement et ses
@@ -64,8 +59,8 @@ pour le traitement d'image, deux modèles TensorFlow/Keras pour la classificatio
 nom. Il a été construit principalement par d'autres membres de l'équipe ; j'ai participé à l'entraînement des
 modèles de classification sur le jeu de données des feuilles de réponses.
 
-Il **n'est pas appelé par l'application web de ce dépôt** — dans la plateforme complète, il se trouve derrière le
-backend FastAPI, qui n'est pas inclus ici. Voir [`ai-service/README.md`](ai-service/README.md) (en anglais) pour son
+Il **n'est pas appelé directement par l'application web** — dans la plateforme complète, il se trouve derrière le
+backend FastAPI. Voir [`ai-service/README.md`](ai-service/README.md) (en anglais) pour son
 fonctionnement, comment le lancer, et pourquoi il ne convient pas aux fonctions serverless de Vercel (il a besoin de
 bibliothèques système et garde deux modèles en mémoire, ce qui demande une petite VM ou un hébergeur comme Render,
 Railway, Fly.io ou un Hugging Face Space).

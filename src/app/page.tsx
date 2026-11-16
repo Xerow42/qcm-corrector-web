@@ -1,11 +1,15 @@
+"use client";
+
 import Link from "next/link";
 import { RoleCard } from "@/components/auth/RoleCard";
 import { MetricCard, MetricGrid } from "@/components/ui/metrics";
 import { summarizeSessions } from "@/features/sessions/utils";
 import { fetchSessions } from "@/lib/api";
+import { useApi } from "@/hooks/useApi";
 
-export default async function HomePage() {
-  const sessions = await fetchSessions().catch(() => []);
+export default function HomePage() {
+  const { data, error } = useApi(fetchSessions);
+  const sessions = data ?? [];
   const { copies, manualChecks } = summarizeSessions(sessions);
   return (
     <div className="page">
@@ -34,6 +38,7 @@ export default async function HomePage() {
           </div>
         </div>
       </section>
+      {error ? <p role="status" className="text-muted">Connectez-vous pour consulter les sessions. {error}</p> : null}
       <MetricGrid>
         <MetricCard label="Sessions" value={sessions.length} />
         <MetricCard label="Copies" value={copies} />
