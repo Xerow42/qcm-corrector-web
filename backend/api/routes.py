@@ -24,6 +24,7 @@ from segmentation.grid_extractor import extract_rois, compute_boxes
 from classification.pixel_threshold import black_ratio
 from classification.cnn_classifier import classify_cnn
 from scoring import score_answers
+from security import current_identity, hash_password, verify_password, issue_token
 from pdf_generator import generate_questionnaire_pdf, generate_statements_pdf
 
 router = APIRouter()
@@ -193,48 +194,25 @@ def _resolve_viewer(
     user_id: str | int | None = None,
     email: str | None = None,
 ) -> dict | None:
-    """Resolve the optional web viewer used to scope professor dashboards."""
-    raw_role = str(role or "").strip().lower()
-    raw_email = str(email or "").strip().lower()
-    raw_user_id = str(user_id or "").strip()
-    if not raw_role and not raw_user_id and not raw_email:
-        return None
-    if raw_role not in {"admin", "enseignant"}:
-        raise HTTPException(status_code=400, detail="Role utilisateur invalide.")
+    """Resolve identity ONLY from a verified bearer token; ignore spoofable query args.
 
-    clauses: list[str] = []
-    params: list[object] = []
-    if raw_user_id:
-        clauses.append("id_utilisateur = %s")
-        params.append(_extract_numeric_id(raw_user_id))
-    if raw_email:
-        clauses.append("lower(email) = %s")
-        params.append(raw_email)
-    if not clauses:
-        raise HTTPException(status_code=400, detail="Utilisateur connecte introuvable: id ou email requis.")
-
-    query = f"""
-        SELECT id_utilisateur, email, nom, prenom, role::text AS role, actif
-        FROM utilisateur
-        WHERE ({' OR '.join(clauses)})
-          AND role = %s
-          AND actif = TRUE
-        LIMIT 1
+    Legacy role/user_id/email arguments are retained for API compatibility,
+    but never grant identity or privileges.
     """
-    params.append(raw_role)
+    identity = current_identity.get()
+    if identity is None:
+        return None
     with connect() as conn:
         with conn.cursor() as cur:
-            cur.execute(query, params)
+            cur.execute("""
+                SELECT id_utilisateur, email, nom, prenom, role::text AS role, actif
+                FROM utilisateur WHERE id_utilisateur = %s LIMIT 1
+            """, (identity["sub"],))
             row = cur.fetchone()
-    if not row:
-        raise HTTPException(status_code=403, detail="Utilisateur non autorise ou inactif.")
-    return {
-        "id": int(row["id_utilisateur"]),
-        "email": row["email"],
-        "first_name": row["prenom"],
-        "last_name": row["nom"],
-        "role": row["role"],
-    }
+    if not row or not row["actif"] or row["role"] != identity["role"]:
+        raise HTTPException(status_code=403, detail="Account inactive or unauthorized")
+    return {"id": int(row["id_utilisateur"]), "email": row["email"],
+            "first_name": row["prenom"], "last_name": row["nom"], "role": row["role"]}
 
 
 def _is_teacher_viewer(viewer: dict | None) -> bool:
@@ -585,24 +563,68 @@ def _resolve_or_create_class_id(cur, payload: dict) -> int:
     return int(cur.fetchone()["id_classe"])
 
 
-def _resolve_or_create_matiere_id(cur, payload: dict, class_id: int, teacher_id: int) -> int:
-    subject_name = _require_text(payload.get("subject_name") or payload.get("subjectName"), "subject_name")
-    coefficient = float(payload.get("subject_coefficient") or payload.get("subjectCoefficient") or 1)
+
+def _resolve_or_create_matiere_id(
+    cur,
+    payload: dict,
+    class_id: int,
+    teacher_id: int,
+    viewer: dict,
+) -> int:
+    subject_name = _require_text(
+        payload.get("subject_name") or payload.get("subjectName"),
+        "subject_name",
+    )
+    coefficient = float(
+        payload.get("subject_coefficient")
+        or payload.get("subjectCoefficient")
+        or 1
+    )
 
     cur.execute(
         """
-        INSERT INTO matiere (intitule, coefficient, id_classe, id_enseignant)
+        INSERT INTO matiere (
+            intitule,
+            coefficient,
+            id_classe,
+            id_enseignant
+        )
         VALUES (%s, %s, %s, %s)
         ON CONFLICT (intitule, id_classe)
-        DO UPDATE SET coefficient = EXCLUDED.coefficient, id_enseignant = EXCLUDED.id_enseignant, updated_at = now()
+        DO UPDATE SET
+            coefficient = EXCLUDED.coefficient,
+            id_enseignant = EXCLUDED.id_enseignant,
+            updated_at = now()
+        WHERE (
+            %s = 'admin'
+            OR matiere.id_enseignant = EXCLUDED.id_enseignant
+        )
         RETURNING id_matiere
         """,
-        (subject_name, coefficient, class_id, teacher_id),
+        (
+            subject_name,
+            coefficient,
+            class_id,
+            teacher_id,
+            viewer["role"],
+        ),
     )
-    return int(cur.fetchone()["id_matiere"])
+
+    row = cur.fetchone()
+
+    if row is None:
+        raise HTTPException(
+            status_code=403,
+            detail="You are not authorized to modify this subject",
+        )
+
+    return int(row["id_matiere"])
 
 
-def _sync_web_qcm(payload: dict) -> dict:
+
+
+def _sync_web_qcm(payload: dict, viewer: dict) -> dict:
+
     record = payload.get("qcm") if isinstance(payload.get("qcm"), dict) else payload
     if not isinstance(record, dict):
         raise HTTPException(status_code=400, detail="Payload QCM invalide.")
@@ -638,12 +660,56 @@ def _sync_web_qcm(payload: dict) -> dict:
 
     with connect() as conn:
         with conn.cursor() as cur:
-            teacher_id = _resolve_teacher_id(cur, context_payload)
-            class_id = _resolve_or_create_class_id(cur, context_payload)
-            matiere_id = _resolve_or_create_matiere_id(cur, context_payload, class_id, teacher_id)
 
-            cur.execute("SELECT id_qcm FROM qcm WHERE code = %s", (qcm_code,))
+            if viewer["role"] == "enseignant":
+                teacher_id = int(viewer["id"])
+            else:
+                teacher_id = _resolve_teacher_id(cur, context_payload)
+
+
+            cur.execute(
+                """
+                SELECT
+                    q.id_qcm,
+                    q.id_createur,
+                    m.id_enseignant AS subject_teacher_id
+                FROM qcm q
+                JOIN matiere m ON m.id_matiere = q.id_matiere
+                WHERE q.code = %s
+                FOR UPDATE OF q
+                """,
+                (qcm_code,),
+            )
+
             existing = cur.fetchone()
+
+            if existing and viewer["role"] == "enseignant":
+                qcm_owner_id = int(existing["id_createur"])
+                subject_owner_id = int(existing["subject_teacher_id"])
+
+                if (
+                    qcm_owner_id != teacher_id
+                    or subject_owner_id != teacher_id
+                ):
+                    raise HTTPException(
+                        status_code=403,
+                        detail="You are not authorized to modify this QCM",
+                    )
+
+            class_id = _resolve_or_create_class_id(
+                cur, context_payload
+            )
+
+
+            matiere_id = _resolve_or_create_matiere_id(
+                cur,
+                context_payload,
+                class_id,
+                teacher_id,
+                viewer,
+            )
+
+
             if existing:
                 qcm_id = int(existing["id_qcm"])
                 cur.execute(
@@ -1211,8 +1277,8 @@ def _normalize_professor_payload(payload: dict, existing_password: str | None = 
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise HTTPException(status_code=400, detail="Email professeur invalide.")
     password = str(payload.get("password") or payload.get("mot_de_passe") or existing_password or os.environ.get("DEFAULT_PROFESSOR_PASSWORD", "")).strip()
-    if len(password) < 6:
-        raise HTTPException(status_code=400, detail="Le mot de passe professeur doit contenir au moins 6 caracteres.")
+    if not password.startswith("pbkdf2_sha256$") and len(password) < 8:
+        raise HTTPException(status_code=400, detail="Le mot de passe professeur doit contenir au moins 8 caracteres.")
     subject_name = _require_text(payload.get("subject_name") or payload.get("matiere"), "matiere")
     try:
         class_id = int(payload.get("class_id") or payload.get("id_classe") or 0)
@@ -2533,6 +2599,19 @@ def send_session_results_email(
     payload: dict | None = Body(default=None),
 ) -> dict:
     viewer = _resolve_viewer(role=role, user_id=user_id, email=email)
+
+    if viewer is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required",
+        )
+
+    if viewer["role"] not in {"admin", "enseignant"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied",
+        )
+
     session_ctx = _fetch_session_context(session_id)
     _assert_teacher_can_access_session(viewer, session_ctx)
     qcm_detail = _fetch_qcm_detail(int(session_ctx["id_qcm"]))
@@ -2612,6 +2691,7 @@ def get_sessions_overview(
     return {"sessions": _fetch_sessions_overview(viewer)}
 
 
+
 @router.get("/api/qcms/{qcm_id}")
 def get_qcm_detail(
     qcm_id: str,
@@ -2620,9 +2700,23 @@ def get_qcm_detail(
     email: str | None = Query(default=None),
 ) -> dict:
     viewer = _resolve_viewer(role=role, user_id=user_id, email=email)
+
+    if viewer is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required",
+        )
+
+    if viewer["role"] not in {"admin", "enseignant"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied",
+        )
+
     qcm_detail = _fetch_qcm_detail(qcm_id)
     _assert_teacher_can_access_qcm(viewer, qcm_detail)
     return qcm_detail
+
 
 
 @router.get("/api/qcms/{qcm_id}/subject.pdf")
@@ -2913,6 +3007,7 @@ def import_admin_class(
     return {"status": "ok", "imported": imported, "skipped": skipped, "classes": _fetch_classes_with_students(viewer)}
 
 
+
 @router.get("/api/admin/classes")
 def get_admin_classes(
     role: str | None = Query(default=None),
@@ -2920,7 +3015,15 @@ def get_admin_classes(
     email: str | None = Query(default=None),
 ) -> dict:
     viewer = _resolve_viewer(role=role, user_id=user_id, email=email)
+
+    if viewer is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required",
+        )
+
     return {"classes": _fetch_classes_with_students(viewer)}
+
 
 
 @router.get("/api/admin/profs")
@@ -2930,8 +3033,7 @@ def get_admin_professors(
     email: str | None = Query(default=None),
 ) -> dict:
     viewer = _resolve_viewer(role=role, user_id=user_id, email=email)
-    if not viewer or viewer["role"] != "admin":
-        raise HTTPException(status_code=403, detail="Gestion des professeurs reservee a l'admin.")
+    _require_admin_viewer(viewer)
     return {"professors": _fetch_professors()}
 
 
@@ -2964,7 +3066,7 @@ def create_admin_professor(
                         SET nom = %s, prenom = %s, password_hash = %s, actif = TRUE, changement_mdp_requis = FALSE, updated_at = now()
                         WHERE id_utilisateur = %s
                         """,
-                        (data["last_name"], data["first_name"], data["password"], professor_id),
+                        (data["last_name"], data["first_name"], hash_password(data["password"]), professor_id),
                     )
                 else:
                     cur.execute(
@@ -2973,7 +3075,7 @@ def create_admin_professor(
                         VALUES (%s, %s, %s, %s, 'enseignant', TRUE, FALSE)
                         RETURNING id_utilisateur
                         """,
-                        (data["last_name"], data["first_name"], data["email"], data["password"]),
+                        (data["last_name"], data["first_name"], data["email"], hash_password(data["password"])),
                     )
                     professor_id = int(cur.fetchone()["id_utilisateur"])
 
@@ -2995,7 +3097,7 @@ def create_admin_professor(
         "status": "ok",
         "professor_id": professor_id,
         "subject_id": subject_id,
-        "login": {"email": data["email"], "password": data["password"]},
+        "login": {"email": data["email"]},
         "professors": _fetch_professors(),
     }
 
@@ -3045,7 +3147,7 @@ def update_admin_professor(
                     SET nom = %s, prenom = %s, email = %s, password_hash = %s, actif = %s, changement_mdp_requis = FALSE, updated_at = now()
                     WHERE id_utilisateur = %s
                     """,
-                    (data["last_name"], data["first_name"], data["email"], data["password"], data["active"], professor_id),
+                    (data["last_name"], data["first_name"], data["email"], hash_password(data["password"]) if not data["password"].startswith("pbkdf2_sha256$") else data["password"], data["active"], professor_id),
                 )
                 cur.execute(
                     """
@@ -3067,7 +3169,7 @@ def update_admin_professor(
         "status": "ok",
         "professor_id": professor_id,
         "subject_id": subject_id,
-        "login": {"email": data["email"], "password": data["password"]},
+        "login": {"email": data["email"]},
         "professors": _fetch_professors(),
     }
 
@@ -3120,7 +3222,7 @@ def login_user(payload: dict = Body(...)) -> dict:
                 (email,),
             )
             row = cur.fetchone()
-    if not row or not row["actif"] or row["password_hash"] != password:
+    if not row or not row["actif"] or not verify_password(password, row["password_hash"]):
         raise HTTPException(status_code=401, detail="Identifiants incorrects.")
     if expected_role and row["role"] != expected_role:
         raise HTTPException(status_code=403, detail="Ce compte ne correspond pas a ce profil.")
@@ -3129,6 +3231,8 @@ def login_user(payload: dict = Body(...)) -> dict:
     last_name = row["nom"]
     initials = "".join(part[:1].upper() for part in (first_name, last_name) if part)[:2] or "U"
     return {
+        "access_token": issue_token(int(row["id_utilisateur"]), row["role"]),
+        "token_type": "bearer",
         "user": {
             "id": int(row["id_utilisateur"]),
             "email": row["email"],
@@ -3140,9 +3244,25 @@ def login_user(payload: dict = Body(...)) -> dict:
     }
 
 
+
 @router.post("/api/qcms/sync")
 def sync_qcm_from_web(payload: dict = Body(...)) -> dict:
+    viewer = _resolve_viewer()
+
+    if viewer is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required",
+        )
+
+    if viewer["role"] not in {"admin", "enseignant"}:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied",
+        )
+
     return _sync_web_qcm(payload)
+
 
 
 @router.post("/api/qcms/draft")

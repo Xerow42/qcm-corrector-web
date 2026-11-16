@@ -43,3 +43,9 @@ ai-service/venv/
 backend/data/patches/checked/
 
 backend/data/answer_key.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
