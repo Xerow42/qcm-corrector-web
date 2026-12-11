@@ -31,17 +31,17 @@ The backend is in [`backend/`](backend), the AI service is in [`ai-service/`](ai
 
 ## Team and contributions
 
-QCM Corrector is a team project. Each part was built by different members:
+QCM Corrector was developed by a team of four engineering students at Junia ISEN (2025–2026), with responsibilities distributed across different components.
 
 | Part | Contributor | In this repo |
 | --- | --- | --- |
-| **Web application** (Next.js / React / TypeScript) | **Khalil Lamrabet** | Yes — [`src/`](src) |
-| **Database design and implementation** (PostgreSQL) | **Khalil Lamrabet** (most of the work) | Documented in [`docs/DATABASE.md`](docs/DATABASE.md) |
-| **AI grading service** (OpenCV, TensorFlow/Keras, EasyOCR) | Other members of the team, built the service and trained the classification models; **Khalil Lamrabet** participated in training the models on the answer-sheet dataset | Yes — [`ai-service/`](ai-service) |
-| FastAPI backend (API, scoring, PDF and e-mail services) | Other members of the team; security hardening in this snapshot | Yes — [`backend/`](backend) |
-| iOS scanning application (Swift) | Other members of the team | No |
+| **Web application** (Next.js / React / TypeScript) | **Khalil Lamrabet** — Frontend development, QCM management, dashboards and user interfaces | Yes — [`src/`](src) |
+| **Database design and implementation** (PostgreSQL) | **Khalil Lamrabet** — Main contributor to relational database design, data modeling, SQL implementation and integrity constraints | MCD, MLD and database documentation — [`docs/DATABASE.md`](docs/DATABASE.md). Full SQL schema not yet included |
+| **AI grading service** (OpenCV, TensorFlow/Keras, EasyOCR) | Primarily developed by other team members. **Khalil Lamrabet** participated in training the classification models on the answer-sheet dataset | Yes — [`ai-service/`](ai-service). Model inference and sheet analysis tested locally |
+| **FastAPI backend** (API, scoring, PDF and email services) | Primarily developed by other team members, with additional security improvements and PostgreSQL integration tests | Yes — [`backend/`](backend) |
+| **iOS scanning application** (Swift) | Developed by other team members | Not included |
 
-The iOS app is not included. The backend and OCR components require independent configuration and validation.
+The AI grading service has been successfully tested on an anonymized 60-question answer sheet, and three PostgreSQL security integration tests have passed locally. The complete frontend-to-database grading workflow has not yet been verified end-to-end.
 
 ## Status of this repository
 
